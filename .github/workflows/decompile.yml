@@ -35,7 +35,7 @@ jobs:
           chmod +x ghidra/support/analyzeHeadless
           ghidra/support/analyzeHeadless \
             "$PWD" TempProject \
-            -import libnative-sec-lib.so \
+            -import lib.so \
             -postScript DecompileAllExports.java "$PWD/out/result.c" \
             -scriptPath "$PWD/scripts" \
             -deleteProject
