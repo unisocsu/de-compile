@@ -9,10 +9,9 @@
 import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.script.GhidraScript;
+import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.FunctionManager;
-import ghidra.program.model.symbol.Symbol;
-import ghidra.program.model.symbol.SymbolTable;
 import ghidra.util.task.ConsoleTaskMonitor;
 
 import java.io.FileWriter;
@@ -36,15 +35,14 @@ public class DecompileAllExports extends GhidraScript {
         decomp.setSimplificationStyle("decompile");
 
         FunctionManager fm = currentProgram.getFunctionManager();
-        SymbolTable symTable = currentProgram.getSymbolTable();
 
         // Collect: all exported symbols + all functions whose name looks
         // like a JNI export (Java_...) or matches common patterns, plus
         // literally every function as a fallback so nothing is missed.
         Set<Function> targets = new LinkedHashSet<>();
 
-        for (Symbol s : symTable.getExternalEntryPointIterator()) {
-            Function f = fm.getFunctionAt(s.getAddress());
+        for (Address addr : currentProgram.getSymbolTable().getExternalEntryPointIterator()) {
+            Function f = fm.getFunctionAt(addr);
             if (f != null) targets.add(f);
         }
 
