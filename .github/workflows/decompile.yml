@@ -1,0 +1,47 @@
+name: Ghidra Decompile
+
+on:
+  workflow_dispatch:
+
+jobs:
+  decompile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Cache Ghidra
+        id: cache-ghidra
+        uses: actions/cache@v4
+        with:
+          path: ghidra
+          key: ghidra-11.2.1
+
+      - name: Download Ghidra
+        if: steps.cache-ghidra.outputs.cache-hit != 'true'
+        run: |
+          curl -L -o ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_11.2.1_build/ghidra_11.2.1_PUBLIC_20241105.zip
+          unzip -q ghidra.zip
+          mv ghidra_11.2.1_PUBLIC ghidra
+
+      - name: Run headless decompile
+        run: |
+          mkdir -p out
+          chmod +x ghidra/support/analyzeHeadless
+          ghidra/support/analyzeHeadless \
+            "$PWD" TempProject \
+            -import libnative-sec-lib.so \
+            -postScript DecompileAllExports.java "$PWD/out/result.c" \
+            -scriptPath "$PWD/scripts" \
+            -deleteProject
+
+      - name: Upload result
+        uses: actions/upload-artifact@v4
+        with:
+          name: decompiled-output
+          path: out/result.c
