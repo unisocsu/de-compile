@@ -12,6 +12,9 @@ import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.FunctionManager;
+import ghidra.program.model.symbol.Reference;
+import ghidra.program.model.symbol.ReferenceIterator;
+import ghidra.program.model.symbol.ReferenceManager;
 import ghidra.util.task.ConsoleTaskMonitor;
 
 import java.io.FileWriter;
@@ -20,6 +23,18 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 public class DecompileAllExports extends GhidraScript {
+
+    // Names of functions whose CALLERS we want to pull in, even if the
+    // caller itself has a generic FUN_xxxx name (this is how we find the
+    // real z1/z2/z4/z5/z8 native implementations, which are registered
+    // dynamically via RegisterNatives and so have no Java_-style export name).
+    private static final String[] SEED_NAMES = {
+        "uECC_verify", "uECC_sign", "uECC_sign_deterministic", "uECC_sign_with_k",
+        "uECC_compute_public_key", "uECC_shared_secret", "uECC_valid_public_key",
+        "sha256_init", "sha256_update", "sha256_final", "sha256_transform",
+        "hmac_sha256", "secure_compare", "xor_string",
+        "verifyAppSignature", "verifyAppSignatureDirect"
+    };
 
     @Override
     protected void run() throws Exception {
@@ -35,17 +50,17 @@ public class DecompileAllExports extends GhidraScript {
         decomp.setSimplificationStyle("decompile");
 
         FunctionManager fm = currentProgram.getFunctionManager();
+        ReferenceManager refMgr = currentProgram.getReferenceManager();
 
-        // Collect: all exported symbols + all functions whose name looks
-        // like a JNI export (Java_...) or matches common patterns, plus
-        // literally every function as a fallback so nothing is missed.
         Set<Function> targets = new LinkedHashSet<>();
 
+        // 1) All exported entry points
         for (Address addr : currentProgram.getSymbolTable().getExternalEntryPointIterator()) {
             Function f = fm.getFunctionAt(addr);
             if (f != null) targets.add(f);
         }
 
+        // 2) All functions with meaningful/JNI-ish names
         for (Function f : fm.getFunctions(true)) {
             String name = f.getName();
             if (name.startsWith("Java_") || name.contains("z1") || name.contains("z2")
@@ -54,14 +69,31 @@ public class DecompileAllExports extends GhidraScript {
             }
         }
 
-        // Fallback: if for some reason nothing matched, decompile everything
-        // (bounded to avoid absurd runtime on huge binaries).
-        if (targets.isEmpty()) {
-            int count = 0;
-            for (Function f : fm.getFunctions(true)) {
-                targets.add(f);
-                count++;
-                if (count > 2000) break;
+        // 3) Seed functions themselves, PLUS every caller of each seed function
+        //    (this is how we reach the anonymous FUN_xxxx that implement the
+        //    actual native z1/z2/z4/z5/z8 logic).
+        for (Function f : fm.getFunctions(true)) {
+            for (String seed : SEED_NAMES) {
+                if (f.getName().equals(seed)) {
+                    targets.add(f);
+                    Address entry = f.getEntryPoint();
+                    ReferenceIterator refs = refMgr.getReferencesTo(entry);
+                    while (refs.hasNext()) {
+                        Reference r = refs.next();
+                        Function caller = fm.getFunctionContaining(r.getFromAddress());
+                        if (caller != null) {
+                            targets.add(caller);
+                            // also grab callers-of-callers one level up, in case
+                            // z2/z8 dispatch through one extra helper layer
+                            ReferenceIterator refs2 = refMgr.getReferencesTo(caller.getEntryPoint());
+                            while (refs2.hasNext()) {
+                                Reference r2 = refs2.next();
+                                Function caller2 = fm.getFunctionContaining(r2.getFromAddress());
+                                if (caller2 != null) targets.add(caller2);
+                            }
+                        }
+                    }
+                }
             }
         }
 
